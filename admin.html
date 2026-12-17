@@ -106,10 +106,10 @@
       <div class="row-actions">
         <button class="small" type="button" id="addTier">＋ 묶음 추가</button>
       </div>
-      <label>예배시간 안내 그림 (선택)</label>
+      <label>예배시간 안내 그림 (선택) (현재 홈페이지에 표시 안 함)</label>
       <input type="file" id="wsImage" accept="image/*">
       <img class="preview hidden" id="wsImagePreview" alt="">
-      <p class="note">그림을 올리면 예배시간 표 아래에 함께 보입니다. 안 올리면 표만 보입니다.</p>
+      <p class="note">지금 홈페이지는 이 그림을 보여 주지 않고 위의 예배시간 표만 보여 줍니다. 그림을 올려 두어도 저장만 됩니다.</p>
     </div>
 
     <div class="card">
@@ -265,12 +265,17 @@
       e.conflict = true;
     } else {
       var detail = (res.json && res.json.error && res.json.error.message) || "";
-      e = new Error("저장 거부됨 (HTTP " + res.http + (st ? ", " + st : "") + "). " +
-        (res.http === 403 ? "보안 규칙이 이 계정의 쓰기를 아직 허용하지 않습니다." : String(detail).slice(0, 200)));
+      e = new Error("저장 거부됨 (HTTP " + res.http + (st ? ", " + st : "") + "). " + String(detail).slice(0, 200));
     }
-    // 들어온 지 한 시간이 지나면 증표(토큰)가 만료돼 401/403 이 온다. 그때 입력하던 글과
+    // fix2: 403 은 '들어온 지 오래됨'이 아니라 '이 계정에 쓰기 권한이 없음'이다. 다시 로그인해도 풀리지 않는다.
+    if (res.http === 403 && !res.network) {
+      e = new Error("권한이 없어 저장하지 못했어요 (HTTP 403" + (st ? ", " + st : "") + "). " +
+        "이 계정에 홈페이지를 고칠 권한이 아직 없습니다. 보안 규칙(ADMIN-SETUP.md)을 확인해 주세요.");
+      e.denied = true;
+    }
+    // 들어온 지 한 시간이 지나면 증표(토큰)가 만료돼 401 이 온다. 그때 입력하던 글과
     // 담아 둔 사진을 날려 버리면 안 되므로, 이 경우를 따로 표시해 위쪽에서 구분한다.
-    if (res.http === 401 || res.http === 403) e.authExpired = true;
+    if (res.http === 401) e.authExpired = true;
     e.http = res.http;
     return e;
   }
@@ -386,7 +391,8 @@
         if (loadedOnce) {
           // 시간이 지나 다시 들어온 경우. 쓰던 내용이 그대로 남아 있으므로 다시 불러오지 않는다
           // (다시 불러오면 방금까지 고치던 글이 서버 내용으로 덮어써진다).
-          renderForms();
+          // fix2: 화면도 다시 그리지 않는다. 입력칸은 숨겨 두기만 했으므로, 저장하는 사이에 고친 글까지
+          //   그대로 남아 있다(상태에서 다시 그리면 그 글이 저장을 누른 순간의 값으로 돌아간다).
           msg($("saveMsg"), "다시 들어왔습니다. 고치시던 내용 그대로예요 — 저장하기를 눌러 주세요.", true);
         } else {
           loadAll();
@@ -779,7 +785,7 @@
         rows: lines(b.querySelector('[data-f="rows"]').value).map(function (line) {
           var p = line.split("|");
           return { name: (p[0] || "").trim(), time: (p[1] || "").trim() };
-        }).filter(function (r) { return r.name; })
+        }).filter(function (r) { return keepOnly ? (r.name || r.time) : r.name; }) // fix2: 다시 그릴 때 "| 시간" 줄도 남긴다
       });
     }
     state.worship.tiers = keepOnly ? tiers : tiers.filter(function (t) { return t.rows.length; });
@@ -973,14 +979,15 @@
     msg($("saveMsg"), "저장하는 중...", true);
 
     // 문서마다 따로 저장하고 결과를 따로 알린다. 하나가 실패해도 나머지는 저장된다.
-    var results = [], authErr = null, chain = Promise.resolve();
+    var results = [], authErr = null, deniedErr = null, chain = Promise.resolve();
     dirty.forEach(function (name) {
       chain = chain.then(function () {
-        if (authErr) { results.push({ name: name, ok: false, err: null }); return; } // 다시 로그인 후 재시도
+        if (authErr || deniedErr) { results.push({ name: name, ok: false, err: null }); return; } // 다시 로그인 / 권한 확인 후 재시도
         return saveOne(name, frozen[name]).then(function () {
           results.push({ name: name, ok: true });
         }, function (e) {
           if (e && e.authExpired) authErr = e;
+          if (e && e.denied) deniedErr = e;
           results.push({ name: name, ok: false, err: e });
         });
       });
@@ -1011,6 +1018,16 @@
       var report = results.map(function (x) {
         return DOC_NAMES[x.name] + ": " + (x.ok ? "저장됨" : "실패 — " + (x.err ? x.err.message : "저장 안 함"));
       }).join(" / ");
+      if (deniedErr) {
+        // fix2: 권한 거부 — 편집 화면은 그대로 열어 두고, 무엇이 저장됐고 무엇이 안 됐는지 그대로 알린다.
+        //   ('아무것도 안 썼다'고 말하지 않는다: 앞의 문서나 사진은 이미 저장됐을 수 있다.)
+        var saved = results.filter(function (x) { return x.ok; }).map(function (x) { return DOC_NAMES[x.name]; });
+        var notSaved = failed.map(function (x) { return DOC_NAMES[x.name]; });
+        msg($("saveMsg"), "권한이 없어 저장하지 못한 것이 있어요. 이 계정에 홈페이지를 고칠 권한이 아직 없습니다 " +
+          "(보안 규칙 확인 필요, ADMIN-SETUP.md). 저장된 것: " + (saved.length ? saved.join(", ") : "없음") +
+          " / 저장 안 된 것: " + notSaved.join(", ") + ". 입력하신 내용은 화면에 그대로 남아 있어요. 자세히: " + report, false);
+        return;
+      }
       if (!failed.length) {
         msg($("saveMsg"), "저장했습니다 (" + report + "). 홈페이지를 새로고침하면 바뀐 내용이 보입니다.", true);
       } else {
