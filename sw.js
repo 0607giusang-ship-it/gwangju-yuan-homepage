@@ -6,7 +6,7 @@
 //  (3) 첫 화면은 지문이 맞을 때만 저장한다(다른 판의 화면이 저장본을 덮지 않는다). admin.html 은 저장하지 않는다.
 var PREFIX = "gwangju-yuan-shell-";
 var CACHE_NAME = PREFIX + "v3";
-var EXPECT_INDEX = "b421cac8a5fa048d6b1b50f02ebcb5e26bcf15b99594a07c434236152d633edc";
+var EXPECT_INDEX = "16092eaef7c7a71c747654c917d9af0b8e8d87053c059ab9fd9f99531232e89f";
 var CRITICAL = ["./", "./index.html", "./manifest.json", "./firebase-config.js"];
 var OPTIONAL = ["./icon-192.png", "./icon-512.png", "./images/pastor.jpg", "./images/evangelist.jpg", "./images/church.jpg"];
 var SCOPE_PATH = new URL(self.registration.scope).pathname;

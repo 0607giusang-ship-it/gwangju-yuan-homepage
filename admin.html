@@ -304,6 +304,18 @@
     reader.readAsDataURL(file);
   }
 
+  // fix1: 압축 중인 사진 수. 0 이 아니면 저장을 받지 않는다(저장하는 사이 사진이 바뀌는 길을 막는다).
+  var pendingCompress = 0;
+  function compressTracked(file, cb) {
+    pendingCompress++;
+    compress(file, function (err, url) {
+      pendingCompress--;
+      // 저장 중에는 파일 칸이 잠겨 있으니 여기 올 일은 없다. 그래도 오면 담지 않는다.
+      if (!err && saving) err = new Error("저장하는 중이라 이 사진은 담지 않았어요. 저장이 끝난 뒤 다시 골라 주세요.");
+      cb(err, url);
+    });
+  }
+
   // ── 화면 상태 ─────────────────────────────────────────────────────────────
   var state = { staff: { members: [] }, worship: { primary: {}, tiers: [] }, news: { items: [] },
                 site: { sermonPlaylist: DEFAULT_PLAYLISTS.sermonPlaylist,
@@ -654,7 +666,7 @@
     box.querySelector('[data-f="ministry"]').value = (m.ministry || []).join("\n");
     box.querySelector('[data-del="staff"]').addEventListener("click", function () {
       // ★입력칸 내용을 먼저 상태에 담고 나서 지운다(거꾸로 하면 한 칸씩 밀려 사진·이름이 엇갈린다).
-      collectStaff(true); state.staff.members.splice(idx, 1); renderForms();
+      collectAll(); state.staff.members.splice(idx, 1); renderForms();
     });
     var prev = box.querySelector("img.preview");
     var nameInput = box.querySelector('[data-f="name"]');
@@ -672,13 +684,20 @@
     box.querySelector('[data-f="photo"]').addEventListener("change", function (e) {
       var f = e.target.files && e.target.files[0];
       if (!f) return;
-      compress(f, function (err, url) {
+      if (saving) { e.target.value = ""; msg($("saveMsg"), "저장하는 중에는 사진을 바꿀 수 없어요. 저장이 끝난 뒤 다시 골라 주세요.", false); return; }
+      // fix1: 몇 번째(idx)가 아니라 그 사람(객체)에 붙인다 — 압축하는 사이 지우기·추가로 순서가 바뀔 수 있다.
+      var member = state.staff.members[idx];
+      compressTracked(f, function (err, url) {
         if (err) { msg($("saveMsg"), err.message, false); return; }
-        var id = "staff-" + idx + "-" + Date.now();
-        replaceImage(state.staff.members[idx].photo, id, url);
-        state.staff.members[idx].photo = id;
+        var at = state.staff.members.indexOf(member);
+        if (at < 0) { msg($("saveMsg"), "사진을 고르신 사람이 목록에서 지워져서 그 사진은 담지 않았어요.", false); return; }
+        var id = "staff-" + at + "-" + Date.now();
+        replaceImage(member.photo, id, url);
+        member.photo = id;
         // 이 관리자에서 올린 사진이라는 표시. 홈페이지는 이 표시가 있을 때만 올린 사진을 쓴다.
-        state.staff.members[idx].photoV = 3;
+        member.photoV = 3;
+        var box2 = $("staffList").querySelectorAll(".item")[at];
+        if (box2 && box2 !== box) { collectAll(); renderForms(); return; } // 그 사이 다시 그려졌다면 새 화면으로
         showPortrait();
         msg($("saveMsg"), "사진을 담았습니다. 아래 '저장하기'를 눌러야 반영돼요.", true);
       });
@@ -700,7 +719,7 @@
       return (r.name || "") + " | " + (r.time || "");
     }).join("\n");
     box.querySelector("button").addEventListener("click", function () {
-      collectWorship(true); state.worship.tiers.splice(idx, 1); renderForms();
+      collectAll(); state.worship.tiers.splice(idx, 1); renderForms();
     });
     return box;
   }
@@ -718,7 +737,7 @@
     box.querySelector('[data-f="detail"]').value = it.detail || "";
     box.querySelector('[data-f="when"]').value = it.when || "";
     box.querySelector("button").addEventListener("click", function () {
-      collectNews(true); state.news.items.splice(idx, 1); renderForms();
+      collectAll(); state.news.items.splice(idx, 1); renderForms();
     });
     return box;
   }
@@ -778,22 +797,27 @@
     state.news.items = keepOnly ? items : items.filter(function (it) { return it.title; });
   }
 
+  // fix1: renderForms 는 세 카드를 모두 다시 그린다. 그러니 하나를 더하거나 지우기 전에 **모든** 카드의
+  //   입력칸을 상태에 담는다(한 카드만 담으면 다른 카드에서 고치던 글이 옛 값으로 돌아간다).
+  function collectAll() { collectStaff(true); collectWorship(true); collectNews(true); }
+
   // ── 추가 버튼 ─────────────────────────────────────────────────────────────
   $("addStaff").addEventListener("click", function () {
-    collectStaff(true); state.staff.members.push({ name: "", role: "", education: [], ministry: [] }); renderForms();
+    collectAll(); state.staff.members.push({ name: "", role: "", education: [], ministry: [] }); renderForms();
   });
   $("addTier").addEventListener("click", function () {
-    collectWorship(true); state.worship.tiers.push({ label: "", rows: [] }); renderForms();
+    collectAll(); state.worship.tiers.push({ label: "", rows: [] }); renderForms();
   });
   $("addNews").addEventListener("click", function () {
-    collectNews(true); state.news.items.push({ title: "", detail: "", when: "" }); renderForms();
+    collectAll(); state.news.items.push({ title: "", detail: "", when: "" }); renderForms();
   });
 
   // 예배시간 안내 그림
   $("wsImage").addEventListener("change", function (e) {
     var f = e.target.files && e.target.files[0];
     if (!f) return;
-    compress(f, function (err, url) {
+    if (saving) { e.target.value = ""; msg($("saveMsg"), "저장하는 중에는 그림을 바꿀 수 없어요. 저장이 끝난 뒤 다시 골라 주세요.", false); return; }
+    compressTracked(f, function (err, url) {
       if (err) { msg($("saveMsg"), err.message, false); return; }
       var id = "worship-" + Date.now();
       replaceImage(state.worship.image, id, url);
@@ -812,9 +836,12 @@
     return String(oldId).split("-r")[0] + "-r" + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);
   }
   // 부모 상태(state)에서 옛 이름을 새 이름으로 바꿔 단다.
-  function relinkImage(oldId, newId) {
+  function relinkImage(oldId, newId, payload) {
     state.staff.members.forEach(function (m) { if (m && m.photo === oldId) m.photo = newId; });
     if (state.worship && state.worship.image === oldId) state.worship.image = newId;
+    // fix1: 이번 저장에 쓸 얼려 둔 내용(payload)도 같이 바꿔 단다.
+    if (payload && payload.members) payload.members.forEach(function (m) { if (m && m.photo === oldId) m.photo = newId; });
+    if (payload && payload.image === oldId) payload.image = newId;
   }
   // 서버에 그 이름의 사진이 있는지, 같은 사진인지 확인한다 (읽기는 로그인 없이 가능).
   function checkImage(id, dataUrl) {
@@ -829,7 +856,7 @@
       throw new Error("사진이 올라갔는지 확인하지 못했어요. 인터넷을 확인하고 다시 저장해 주세요.");
     });
   }
-  function confirmImage(id, retried, renames) {
+  function confirmImage(id, retried, renames, payload) {
     var rec = images[id];
     if (!rec || rec.state === "confirmed") return Promise.resolve(id);
     return sendPatch("homepage_images/" + id, { dataUrl: rec.dataUrl }, "&currentDocument.exists=false")
@@ -842,7 +869,7 @@
         return checkImage(id, rec.dataUrl).then(function (c) {
           if (c === "same") { rec.state = "confirmed"; return id; } // 이미 들어가 있다(다시 쓰지 않음)
           if (c === "missing") {
-            if (!retried) return confirmImage(id, true, renames);   // 이번 저장에서 한 번만 다시
+            if (!retried) return confirmImage(id, true, renames, payload);   // 이번 저장에서 한 번만 다시
             throw new Error("사진을 올리지 못했어요. 잠시 뒤 다시 저장해 주세요.");
           }
           // 같은 이름에 다른 사진이 있다: 절대 덮어쓰지도, 그 사진을 연결하지도 않는다.
@@ -852,29 +879,39 @@
           var nid = newImageId(id);
           images[nid] = { dataUrl: rec.dataUrl, state: "staged" };
           delete images[id];
-          relinkImage(id, nid);
-          return confirmImage(nid, false, (renames || 0) + 1);
+          relinkImage(id, nid, payload);
+          return confirmImage(nid, false, (renames || 0) + 1, payload);
         });
       });
   }
   // 부모 문서가 가리키는 사진 중 아직 서버에 없는 것들
-  function imageRefs(name) {
-    var c = contentOf(name), ids = [];
+  function allRefs(name, c) {
+    var ids = [];
     if (name === "staff") c.members.forEach(function (m) { if (m.photo) ids.push(m.photo); });
     if (name === "worship" && c.image) ids.push(c.image);
-    return ids.filter(function (id) { return images[id] && images[id].state !== "confirmed"; });
+    return ids;
   }
-  function confirmImagesFor(name) {
-    var ids = imageRefs(name), p = Promise.resolve();
-    ids.forEach(function (id) { p = p.then(function () { return confirmImage(id, false, 0); }); });
+  function imageRefs(name, c) {
+    return allRefs(name, c).filter(function (id) { return images[id] && images[id].state !== "confirmed"; });
+  }
+  function confirmImagesFor(name, payload) {
+    var ids = imageRefs(name, payload), p = Promise.resolve();
+    ids.forEach(function (id) { p = p.then(function () { return confirmImage(id, false, 0, payload); }); });
     return p;
   }
 
   // 부모 문서 하나 저장: 사진 먼저 모두 confirmed -> 그다음 문서 PATCH(읽은 판일 때만).
-  function saveOne(name) {
-    var pre = (name === "staff" || name === "worship") ? confirmImagesFor(name) : Promise.resolve();
+  // fix1: content 는 '저장하기'를 누른 순간 얼려 둔 내용이다. 저장하는 사이 바뀐 입력칸·사진은 이번
+  //   저장에 섞이지 않고, 다음 저장에서 '바뀐 것'으로 남는다.
+  function saveOne(name, content) {
+    var pre = (name === "staff" || name === "worship") ? confirmImagesFor(name, content) : Promise.resolve();
     return pre.then(function () {
-      var content = contentOf(name); // 사진 이름이 바뀌었을 수 있으니 올린 뒤에 만든다
+      // fix1: 문서를 쓰기 직전에 이 문서가 가리키는 사진이 모두 서버에 있는지(confirmed) 다시 본다.
+      allRefs(name, content).forEach(function (id) {
+        if ((images[id] && images[id].state !== "confirmed") || collidedImages.indexOf(id) >= 0) {
+          throw new Error("올리지 못한 사진을 가리키고 있어서 저장하지 않았어요. 다시 저장해 주세요.");
+        }
+      });
       var q = "";
       if (name === "site") q += "&updateMask.fieldPaths=sermonPlaylist&updateMask.fieldPaths=dailyPlaylist";
       if (meta[name].exists) {
@@ -893,6 +930,12 @@
         return true;
       });
     });
+  }
+
+  // fix1: 저장하는 동안 사진 칸과 추가·지우기 버튼을 잠근다(글자 칸은 열어 둔다 — 고친 글은 다음 저장으로 간다).
+  function lockEdits(on) {
+    var els = $("editor").querySelectorAll('input[type="file"], #addStaff, #addTier, #addNews, .item-head button');
+    for (var i = 0; i < els.length; i++) els[i].disabled = !!on;
   }
 
   $("saveBtn").addEventListener("click", function () {
@@ -917,10 +960,15 @@
     }
     msg($("plMsg"), "", true);
 
+    if (pendingCompress > 0) { msg($("saveMsg"), "사진을 준비하는 중이에요. 잠시 뒤 다시 '저장하기'를 눌러 주세요.", false); return; }
     var dirty = DOCS.filter(isDirty);
     if (!dirty.length) { msg($("saveMsg"), "바뀐 내용이 없어요.", true); return; }
+    // fix1: 저장할 내용을 지금 얼려 둔다.
+    var frozen = {};
+    dirty.forEach(function (n) { frozen[n] = copy(contentOf(n)); });
 
     saving = true;
+    lockEdits(true);
     $("saveBtn").disabled = true;
     msg($("saveMsg"), "저장하는 중...", true);
 
@@ -929,7 +977,7 @@
     dirty.forEach(function (name) {
       chain = chain.then(function () {
         if (authErr) { results.push({ name: name, ok: false, err: null }); return; } // 다시 로그인 후 재시도
-        return saveOne(name).then(function () {
+        return saveOne(name, frozen[name]).then(function () {
           results.push({ name: name, ok: true });
         }, function (e) {
           if (e && e.authExpired) authErr = e;
@@ -939,6 +987,7 @@
     });
     chain.then(function () {
       saving = false;
+      lockEdits(false);
       $("saveBtn").disabled = false;
       if (results.some(function (x) { return x.ok && (x.name === "staff" || x.name === "worship"); }) &&
           (staleImages.length || collidedImages.length)) {
