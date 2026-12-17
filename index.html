@@ -522,8 +522,12 @@ h3{font-size:20px;font-weight:500;margin:0 0 8px;letter-spacing:-.2px}
       if (m.photoV === 3 && str(m.photo)) {
         img = el("img", "person-photo"); img.width = 96; img.height = 96;
         img.alt = name + " 사진";
-        if (known) img.src = known.photo;
-        imageInto(img, str(m.photo));
+        if (known) { img.src = known.photo; imageInto(img, str(m.photo)); }
+        else {
+          // 기본 사진이 없는 사람: 올린 사진을 실제로 받았을 때만 붙인다(사진 문서가 없으면 빈 상자를 남기지 않는다)
+          var late = img; img = null;
+          imageInto(late, str(m.photo), function () { card.insertBefore(late, card.firstChild); });
+        }
       } else if (known) {
         img = el("img", "person-photo"); img.width = 96; img.height = 96;
         img.alt = name + " 사진"; img.src = known.photo;
